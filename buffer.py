@@ -1,37 +1,69 @@
 import numpy as np
+import torch
 
-class ReplayBuffer():
-    def __init__(self, max_size, input_shape, n_actions, n_agents):
-        self.mem_size = max_size
-        self.mem_cntr = 0
-        self.state_memory = np.zeros((self.mem_size, input_shape * n_agents), dtype=np.float16)
-        self.action_memory = np.zeros((self.mem_size, n_actions * n_agents), dtype=np.float16)
-        self.reward_global_memory = np.zeros(self.mem_size)
-        self.reward_local_memory =  np.zeros((self.mem_size, n_agents), dtype=np.float16)
-        self.new_state_memory = np.zeros((self.mem_size, input_shape * n_agents), dtype=np.float16)
-        self.terminal_memory = np.zeros(self.mem_size, dtype=bool)
 
-    def store_transition(self, state, action, reward_g, reward_l, state_, done):
-        index = self.mem_cntr % self.mem_size
-        self.state_memory[index] = state
-        self.action_memory[index] = action
-        self.reward_global_memory[index] = reward_g
-        self.reward_local_memory[index] = reward_l
-        self.new_state_memory[index] = state_
-        self.terminal_memory[index] = done
+class MARLReplayBuffer:
+    def __init__(self, max_size, state_dim, action_dim, n_agents, device):
+        self.max_size = max_size
+        self.ptr = 0
+        self.size = 0
+        self.device = device
+        self.s = np.zeros((max_size, n_agents, state_dim), dtype=np.float32)
+        self.a = np.zeros((max_size, n_agents, action_dim), dtype=np.float32)
+        self.rg = np.zeros((max_size, 1), dtype=np.float32)
+        self.rl = np.zeros((max_size, n_agents), dtype=np.float32)
+        self.s_next = np.zeros((max_size, n_agents, state_dim), dtype=np.float32)
+        self.done = np.zeros((max_size, 1), dtype=np.float32)
 
-        self.mem_cntr += 1
+    def add(self, s, a, rg, rl, s_next, done=False):
+        self.s[self.ptr] = s
+        self.a[self.ptr] = a
+        self.rg[self.ptr, 0] = rg
+        self.rl[self.ptr] = rl
+        self.s_next[self.ptr] = s_next
+        self.done[self.ptr, 0] = float(done)
+        self.ptr = (self.ptr + 1) % self.max_size
+        self.size = min(self.size + 1, self.max_size)
 
-    def sample_buffer(self, batch_size):
-        max_mem = min(self.mem_cntr, self.mem_size)
+    def sample(self, batch_size):
+        idx = np.random.randint(0, self.size, size=batch_size)
+        return (
+            torch.from_numpy(self.s[idx]).to(self.device),
+            torch.from_numpy(self.a[idx]).to(self.device),
+            torch.from_numpy(self.rg[idx]).to(self.device),
+            torch.from_numpy(self.rl[idx]).to(self.device),
+            torch.from_numpy(self.s_next[idx]).to(self.device),
+            torch.from_numpy(self.done[idx]).to(self.device),
+        )
 
-        batch = np.random.choice(max_mem, batch_size)
 
-        states = self.state_memory[batch]
-        actions = self.action_memory[batch]
-        rewards_g = self.reward_global_memory[batch]
-        rewards_l = self.reward_local_memory[batch]
-        states_ = self.new_state_memory[batch]
-        dones = self.terminal_memory[batch]
+class SingleAgentReplayBuffer:
+    def __init__(self, max_size, state_dim, action_dim, device):
+        self.max_size = max_size
+        self.ptr = 0
+        self.size = 0
+        self.device = device
+        self.s = np.zeros((max_size, state_dim), dtype=np.float32)
+        self.a = np.zeros((max_size, action_dim), dtype=np.float32)
+        self.r = np.zeros((max_size, 1), dtype=np.float32)
+        self.s_next = np.zeros((max_size, state_dim), dtype=np.float32)
+        self.done = np.zeros((max_size, 1), dtype=np.float32)
 
-        return states, actions, rewards_g, rewards_l, states_, dones
+    def add(self, s, a, r, s_next, done=False):
+        self.s[self.ptr] = s
+        self.a[self.ptr] = a
+        self.r[self.ptr, 0] = r
+        self.s_next[self.ptr] = s_next
+        self.done[self.ptr, 0] = float(done)
+        self.ptr = (self.ptr + 1) % self.max_size
+        self.size = min(self.size + 1, self.max_size)
+
+    def sample(self, batch_size):
+        idx = np.random.randint(0, self.size, size=batch_size)
+        return (
+            torch.from_numpy(self.s[idx]).to(self.device),
+            torch.from_numpy(self.a[idx]).to(self.device),
+            torch.from_numpy(self.r[idx]).to(self.device),
+            torch.from_numpy(self.s_next[idx]).to(self.device),
+            torch.from_numpy(self.done[idx]).to(self.device),
+        )
